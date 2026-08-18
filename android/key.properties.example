@@ -1,0 +1,4 @@
+storeFile=bili-lite-release.jks
+storePassword=replace-with-a-private-password
+keyAlias=bili-lite
+keyPassword=replace-with-a-private-password

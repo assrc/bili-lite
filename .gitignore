@@ -1,0 +1,74 @@
+# Operating system and temporary files
+*.class
+*.log
+*.hprof
+*.pyc
+*.swp
+*.tmp
+*.temp
+.DS_Store
+.AppleDouble
+.LSOverride
+Thumbs.db
+.atom/
+.buildlog/
+.history
+.svn/
+migrate_working_dir/
+
+# IDEs and local workspace state
+*.iml
+*.ipr
+*.iws
+.idea/
+.vscode/
+.fleet/
+*.code-workspace
+/.agents/
+/.codex/
+/.trae/
+
+# Flutter, Dart and test output
+**/doc/api/
+**/ios/Flutter/.last_build_id
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.pub-cache/
+.pub/
+/build/
+/coverage/
+test-results/
+
+# Compiled application and symbol files
+*.apk
+*.aab
+*.ipa
+*.dSYM/
+*.symbols
+
+# Android local and generated files
+/android/app/debug
+/android/app/profile
+/android/app/release
+**/local.properties
+**/key.properties
+**/*.jks
+**/*.keystore
+**/.gradle/
+**/.cxx/
+**/captures/
+
+# Credentials, signing material and local environment overrides
+.env
+.env.*
+!.env.example
+*.pem
+*.p12
+*.pfx
+*.der
+*.key
+credentials*.json
+secrets*.json
+google-services.json
+firebase_app_id_file.json
