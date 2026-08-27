@@ -8,6 +8,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 
 import 'bili_api.dart';
 import 'login_cookie_probe.dart';
+import 'login_navigation.dart';
 import 'models.dart';
 
 /// Full-screen WebView that loads Bilibili's official login page.
@@ -45,6 +46,7 @@ class _WebLoginScreenState extends State<WebLoginScreen> {
   String? _status;
   bool _checkingLogin = false;
   bool _finishingLogin = false;
+  bool _passwordFormActivated = false;
   String? _lastAttemptedSessdata;
   DateTime? _lastAttemptAt;
 
@@ -68,21 +70,36 @@ class _WebLoginScreenState extends State<WebLoginScreen> {
       ..setNavigationDelegate(
         NavigationDelegate(
           onPageStarted: (url) {
-            setState(() => _loading = true);
+            if (mounted) setState(() => _loading = true);
           },
           onNavigationRequest: (request) {
-            // Bilibili redirects to bilibili:// after successful login.
-            if (request.url.startsWith('bilibili://')) {
-              _onLoginSuccess();
-              return NavigationDecision.prevent;
+            switch (decideLoginNavigation(request.url)) {
+              case LoginNavigationAction.navigate:
+                return NavigationDecision.navigate;
+              case LoginNavigationAction.completeLogin:
+                unawaited(_onLoginSuccess());
+                return NavigationDecision.prevent;
+              case LoginNavigationAction.block:
+                if (mounted) {
+                  setState(() => _status = '已阻止跳转到外部应用，请继续在上方登录');
+                }
+                unawaited(_checkLoginStatus(force: true));
+                return NavigationDecision.prevent;
             }
-            return NavigationDecision.navigate;
           },
           onPageFinished: (url) async {
             if (mounted) setState(() => _loading = false);
             await _injectLoginDetector();
             _startCookieChecks();
-            await _checkLoginStatus(showWaitingStatus: true);
+            final passwordFormVisible = await _ensurePasswordForm();
+            await _checkLoginStatus();
+            if (mounted && !_finishingLogin) {
+              setState(
+                () => _status = passwordFormVisible
+                    ? '请在上方输入账号和密码'
+                    : '请点击页面中的“账号密码登录”',
+              );
+            }
           },
         ),
       )
@@ -137,6 +154,75 @@ class _WebLoginScreenState extends State<WebLoginScreen> {
       } catch (_) {}
     }
     return merged;
+  }
+
+  Future<bool> _ensurePasswordForm() async {
+    if (_passwordFormActivated && await _passwordFormIsVisible()) return true;
+    _passwordFormActivated = false;
+    for (var attempt = 0; attempt < 3; attempt++) {
+      if (attempt > 0) {
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+      }
+      if (await _passwordFormIsVisible()) {
+        _passwordFormActivated = true;
+        return true;
+      }
+      try {
+        await _controller.runJavaScript(r'''
+          (function() {
+            function normalizedText(node) {
+              return (node.innerText || node.textContent || '')
+                .replace(/\s+/g, '')
+                .trim();
+            }
+            var nodes = Array.from(document.querySelectorAll(
+              'button, a, [role="button"], span, div'
+            ));
+            var target = nodes.find(function(node) {
+              var rect = node.getBoundingClientRect();
+              var style = window.getComputedStyle(node);
+              return normalizedText(node) === '账号密码登录' &&
+                rect.width > 0 && rect.height > 0 &&
+                style.display !== 'none' && style.visibility !== 'hidden';
+            });
+            if (target) {
+              var clickable = target.closest(
+                'button, a, [role="button"], .login-type-toggle'
+              ) || target;
+              clickable.dispatchEvent(new MouseEvent('click', {
+                bubbles: true,
+                cancelable: true,
+                view: window
+              }));
+            }
+          })();
+        ''');
+      } catch (_) {}
+      await Future<void>.delayed(const Duration(milliseconds: 350));
+    }
+    _passwordFormActivated = await _passwordFormIsVisible();
+    return _passwordFormActivated;
+  }
+
+  Future<bool> _passwordFormIsVisible() async {
+    try {
+      final result = await _controller.runJavaScriptReturningResult(
+        r'''
+          Array.from(document.querySelectorAll('input[type="password"]'))
+            .some(function(input) {
+              var rect = input.getBoundingClientRect();
+              var style = window.getComputedStyle(input);
+              return rect.width > 0 && rect.height > 0 &&
+                style.display !== 'none' &&
+                style.visibility !== 'hidden' &&
+                style.opacity !== '0';
+            })
+        ''',
+      );
+      return result == true || result.toString() == 'true';
+    } catch (_) {
+      return false;
+    }
   }
 
   Future<void> _injectLoginDetector() async {
@@ -225,7 +311,7 @@ class _WebLoginScreenState extends State<WebLoginScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('B站登录'),
+        title: const Text('账号密码登录'),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(null),

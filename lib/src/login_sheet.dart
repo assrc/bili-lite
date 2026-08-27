@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:qr_flutter/qr_flutter.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import 'bili_api.dart';
 import 'models.dart';
@@ -92,19 +91,7 @@ class _LoginSheetState extends State<LoginSheet> {
     }
   }
 
-  Future<void> _openOfficialLogin() async {
-    final url = _qr?.url;
-    if (url == null) return;
-    final opened = await launchUrl(
-      Uri.parse(url),
-      mode: LaunchMode.externalApplication,
-    );
-    if (!opened && mounted) {
-      setState(() => _error = '无法打开浏览器，请直接扫描二维码');
-    }
-  }
-
-  Future<void> _passwordLogin() async {
+  Future<void> _accountPasswordLogin() async {
     final user = await WebLoginScreen.show(context, service: widget.service);
     if (!mounted) return;
     if (user != null) {
@@ -113,7 +100,7 @@ class _LoginSheetState extends State<LoginSheet> {
     }
   }
 
-  Widget _buildPasswordForm(BuildContext context) {
+  Widget _buildAccountPasswordForm(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
     return Column(
@@ -127,7 +114,7 @@ class _LoginSheetState extends State<LoginSheet> {
         ),
         const SizedBox(height: 16),
         Text(
-          '使用B站账号登录',
+          '账号密码登录',
           style: TextStyle(
             fontSize: 15,
             color: isDark ? Colors.white70 : Colors.black54,
@@ -135,7 +122,7 @@ class _LoginSheetState extends State<LoginSheet> {
         ),
         const SizedBox(height: 8),
         Text(
-          '在官方页面完成手机号、验证码或账号密码登录',
+          '全程在 Bili Lite 内的官方页面完成，支持验证码',
           style: TextStyle(
             fontSize: 12,
             color: isDark ? const Color(0xFF929CAC) : const Color(0xFF8E8E93),
@@ -146,8 +133,8 @@ class _LoginSheetState extends State<LoginSheet> {
         SizedBox(
           width: double.infinity,
           child: FilledButton(
-            onPressed: _passwordLogin,
-            child: const Text('打开登录页面'),
+            onPressed: _accountPasswordLogin,
+            child: const Text('打开账号密码登录'),
           ),
         ),
       ],
@@ -210,7 +197,7 @@ class _LoginSheetState extends State<LoginSheet> {
                   ),
                   ButtonSegment<bool>(
                     value: true,
-                    label: Text('网页登录'),
+                    label: Text('账号密码'),
                     icon: Icon(Icons.lock_outline_rounded),
                   ),
                 ],
@@ -229,7 +216,7 @@ class _LoginSheetState extends State<LoginSheet> {
               ),
               const SizedBox(height: 20),
               if (_showPassword)
-                _buildPasswordForm(context)
+                _buildAccountPasswordForm(context)
               else ...[
                 SizedBox(
                   width: 224,
@@ -275,24 +262,13 @@ class _LoginSheetState extends State<LoginSheet> {
                   ),
                 ),
                 const SizedBox(height: 18),
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: _qr == null ? null : _openOfficialLogin,
-                        icon: const Icon(Icons.open_in_browser_rounded),
-                        label: const Text('浏览器验证'),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: FilledButton.tonalIcon(
-                        onPressed: _loading ? null : _createQr,
-                        icon: const Icon(Icons.refresh_rounded),
-                        label: const Text('刷新二维码'),
-                      ),
-                    ),
-                  ],
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.tonalIcon(
+                    onPressed: _loading ? null : _createQr,
+                    icon: const Icon(Icons.refresh_rounded),
+                    label: const Text('刷新二维码'),
+                  ),
                 ),
               ],
               const SizedBox(height: 14),
