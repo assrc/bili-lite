@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -6,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import 'bili_api.dart';
+import 'login_cookie_probe.dart';
 import 'models.dart';
 
 /// Full-screen WebView that loads Bilibili's official login page.
@@ -37,9 +39,14 @@ class WebLoginScreen extends StatefulWidget {
 
 class _WebLoginScreenState extends State<WebLoginScreen> {
   late final WebViewController _controller;
+  late final LoginCookieProbe _cookieProbe;
+  Timer? _cookieCheckTimer;
   bool _loading = true;
   String? _status;
   bool _checkingLogin = false;
+  bool _finishingLogin = false;
+  String? _lastAttemptedSessdata;
+  DateTime? _lastAttemptAt;
 
   static const _platform = MethodChannel('com.bililite/cookies');
 
@@ -74,13 +81,62 @@ class _WebLoginScreenState extends State<WebLoginScreen> {
           onPageFinished: (url) async {
             if (mounted) setState(() => _loading = false);
             await _injectLoginDetector();
-            if (!_checkingLogin) {
-              _checkLoginStatus();
-            }
+            _startCookieChecks();
+            await _checkLoginStatus(showWaitingStatus: true);
           },
         ),
       )
       ..loadRequest(Uri.parse('https://passport.bilibili.com/login'));
+    _cookieProbe = LoginCookieProbe(
+      readDocumentCookies: _readDocumentCookies,
+      readNativeCookies: _readNativeCookies,
+    );
+  }
+
+  @override
+  void dispose() {
+    _cookieCheckTimer?.cancel();
+    super.dispose();
+  }
+
+  void _startCookieChecks() {
+    _cookieCheckTimer ??= Timer.periodic(
+      const Duration(seconds: 1),
+      (_) => unawaited(_checkLoginStatus()),
+    );
+  }
+
+  Future<String> _readDocumentCookies() async {
+    final result = await _controller.runJavaScriptReturningResult(
+      r'document.cookie',
+    );
+    if (result is String) return result;
+    final text = result.toString();
+    if (text.length >= 2 && text.startsWith('"') && text.endsWith('"')) {
+      try {
+        final decoded = jsonDecode(text);
+        if (decoded is String) return decoded;
+      } catch (_) {}
+    }
+    return text;
+  }
+
+  Future<Map<Object?, Object?>?> _readNativeCookies() async {
+    if (kIsWeb) return null;
+    final merged = <Object?, Object?>{};
+    for (final url in const [
+      'https://passport.bilibili.com',
+      'https://www.bilibili.com',
+    ]) {
+      try {
+        final cookies = await _platform.invokeMethod<Map<Object?, Object?>>(
+          'getCookies',
+          {'url': url},
+        );
+        if (cookies != null) merged.addAll(cookies);
+      } catch (_) {}
+    }
+    return merged;
   }
 
   Future<void> _injectLoginDetector() async {
@@ -99,121 +155,69 @@ class _WebLoginScreenState extends State<WebLoginScreen> {
     ''');
   }
 
-  Future<void> _checkLoginStatus() async {
+  Future<void> _checkLoginStatus({
+    String? documentCookies,
+    bool showWaitingStatus = false,
+    bool force = false,
+  }) async {
+    if (!mounted || _checkingLogin || _finishingLogin) return;
     _checkingLogin = true;
-    await Future.delayed(const Duration(seconds: 2));
-
     try {
-      final result = await _controller.runJavaScriptReturningResult(
-        r'document.cookie',
+      final credentials = await _cookieProbe.read(
+        documentCookies: documentCookies,
       );
-      final cookies = result.toString().replaceAll('"', '');
-      if (cookies.contains('SESSDATA') && mounted) {
-        _extractCookiesAndFinish(cookies);
-      } else if (mounted) {
+      if (credentials == null) {
+        if (showWaitingStatus && mounted) {
+          setState(() => _status = '请在上方完成登录');
+        }
+        return;
+      }
+
+      final now = DateTime.now();
+      final repeatedTooSoon =
+          !force &&
+          _lastAttemptedSessdata == credentials.sessdata &&
+          _lastAttemptAt != null &&
+          now.difference(_lastAttemptAt!) < const Duration(seconds: 5);
+      if (repeatedTooSoon) return;
+      _lastAttemptedSessdata = credentials.sessdata;
+      _lastAttemptAt = now;
+      await _finishLogin(credentials);
+    } catch (_) {
+      if (showWaitingStatus && mounted) {
         setState(() => _status = '请在上方完成登录');
       }
-    } catch (_) {}
-    _checkingLogin = false;
+    } finally {
+      _checkingLogin = false;
+    }
   }
 
   /// Called when Bilibili redirects to bilibili:// after login success.
   Future<void> _onLoginSuccess() async {
-    if (!mounted) return;
-    setState(() => _status = '登录成功，正在获取信息…');
-
-    try {
-      String sessdata = '';
-      String biliJct = '';
-
-      // Try JS first (works for non-httpOnly cookies).
-      try {
-        final result = await _controller.runJavaScriptReturningResult(
-          r'document.cookie',
-        );
-        final cookies = result.toString().replaceAll('"', '');
-        for (final part in cookies.split(';')) {
-          final trimmed = part.trim();
-          if (trimmed.startsWith('SESSDATA=')) {
-            sessdata = trimmed.substring(9);
-          } else if (trimmed.startsWith('bili_jct=')) {
-            biliJct = trimmed.substring(9);
-          }
-        }
-      } catch (_) {}
-
-      // If JS didn't get SESSDATA (likely httpOnly), use native method.
-      if (sessdata.isEmpty && !kIsWeb) {
-        try {
-          final cookies = await _platform.invokeMethod<Map>('getCookies', {
-            'url': 'https://passport.bilibili.com',
-          });
-          if (cookies != null) {
-            sessdata = cookies['SESSDATA']?.toString() ?? '';
-            biliJct = cookies['bili_jct']?.toString() ?? '';
-          }
-        } catch (_) {}
-      }
-
-      if (sessdata.isNotEmpty && mounted) {
-        final user = await widget.service.loginWithCookie(sessdata, biliJct);
-        if (mounted) Navigator.of(context).pop(user);
-      } else if (mounted) {
-        setState(() => _status = '无法获取登录凭证，请使用扫码登录');
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() => _status = '登录处理失败: $e');
-      }
-    }
+    await _checkLoginStatus(force: true, showWaitingStatus: true);
   }
 
   Future<void> _extractCookiesAndFinish(String rawCookies) async {
-    if (!mounted) return;
-    setState(() => _status = '正在获取登录信息…');
+    await _checkLoginStatus(documentCookies: rawCookies, force: true);
+  }
 
+  Future<void> _finishLogin(LoginCredentials credentials) async {
+    if (!mounted || _finishingLogin) return;
+    _finishingLogin = true;
+    setState(() => _status = '登录成功，正在验证账号…');
     try {
-      final cookieMap = <String, String>{};
-      for (final part in rawCookies.split(';')) {
-        final trimmed = part.trim();
-        final eq = trimmed.indexOf('=');
-        if (eq > 0) {
-          cookieMap[trimmed.substring(0, eq).trim()] = trimmed
-              .substring(eq + 1)
-              .trim();
-        }
-      }
-
-      var sessdata = cookieMap['SESSDATA'] ?? '';
-      var biliJct = cookieMap['bili_jct'] ?? '';
-
-      // Try native for httpOnly cookies if JS didn't get them.
-      if (sessdata.isEmpty && !kIsWeb) {
-        try {
-          final cookies = await _platform.invokeMethod<Map>('getCookies', {
-            'url': 'https://passport.bilibili.com',
-          });
-          if (cookies != null) {
-            sessdata = cookies['SESSDATA']?.toString() ?? '';
-            biliJct = cookies['bili_jct']?.toString() ?? '';
-          }
-        } catch (_) {}
-      }
-
-      if (sessdata.isEmpty && mounted) {
-        setState(() => _status = '登录信息不完整，请重试');
-        return;
-      }
-
-      final user = await widget.service.loginWithCookie(sessdata, biliJct);
-
+      final user = await widget.service.loginWithCookie(
+        credentials.sessdata,
+        credentials.biliJct,
+      );
+      _cookieCheckTimer?.cancel();
+      if (mounted) Navigator.of(context).pop(user);
+    } catch (error) {
       if (mounted) {
-        Navigator.of(context).pop(user);
+        setState(() => _status = '登录验证失败：$error');
       }
-    } catch (e) {
-      if (mounted) {
-        setState(() => _status = '获取用户信息失败: $e');
-      }
+    } finally {
+      _finishingLogin = false;
     }
   }
 

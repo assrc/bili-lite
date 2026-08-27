@@ -135,7 +135,7 @@ class _LoginSheetState extends State<LoginSheet> {
         ),
         const SizedBox(height: 8),
         Text(
-          '将在浏览器中完成登录（支持验证码）',
+          '在官方页面完成手机号、验证码或账号密码登录',
           style: TextStyle(
             fontSize: 12,
             color: isDark ? const Color(0xFF929CAC) : const Color(0xFF8E8E93),
@@ -210,7 +210,7 @@ class _LoginSheetState extends State<LoginSheet> {
                   ),
                   ButtonSegment<bool>(
                     value: true,
-                    label: Text('密码登录'),
+                    label: Text('网页登录'),
                     icon: Icon(Icons.lock_outline_rounded),
                   ),
                 ],
