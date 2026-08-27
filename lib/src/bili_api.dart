@@ -352,15 +352,33 @@ class BiliApi implements BiliService {
 
   @override
   Future<List<VideoSummary>> spaceUserVideos(int mid, {int page = 1}) async {
-    final data = await _getData(
-      '/x/space/arc/search',
-      query: {
-        'mid': mid.toString(),
-        'ps': '30',
-        'pn': (page < 1 ? 1 : page).toString(),
-      },
-      referer: 'https://space.bilibili.com/',
-    );
+    final query = <String, String>{
+      'mid': mid.toString(),
+      'ps': '30',
+      'pn': (page < 1 ? 1 : page).toString(),
+      'order': 'pubdate',
+      'index': '1',
+      'platform': 'web',
+      'order_avoided': 'true',
+    };
+    late final Map<String, dynamic> data;
+    try {
+      data = await _getWbiData(
+        '/x/space/wbi/arc/search',
+        query,
+        referer: 'https://space.bilibili.com/',
+      );
+    } on BiliApiException catch (error) {
+      if (error.code != 412 && error.code != -412 && error.code != -352) {
+        rethrow;
+      }
+      data = await _getWbiData(
+        '/x/space/wbi/arc/search',
+        query,
+        refreshMixinKey: true,
+        referer: 'https://space.bilibili.com/',
+      );
+    }
     final list = data['list'] as Map?;
     final vlist = list?['vlist'] as List? ?? const [];
     return _videoList(vlist);

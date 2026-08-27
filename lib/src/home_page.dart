@@ -150,6 +150,14 @@ class _HomePageState extends State<HomePage> {
                             builder: (_) => SpacePage(
                               service: widget.service,
                               mid: _user!.id,
+                              initialUser: SpaceUser(
+                                mid: _user!.id,
+                                name: _user!.name,
+                                face: _user!.avatarUrl,
+                                sign: '',
+                                sex: '',
+                                level: 0,
+                              ),
                             ),
                           ),
                         );
@@ -827,6 +835,14 @@ class _FeedPageState extends State<_FeedPage>
                                 builder: (_) => SpacePage(
                                   service: widget.service,
                                   mid: video.ownerMid,
+                                  initialUser: SpaceUser(
+                                    mid: video.ownerMid,
+                                    name: video.ownerName,
+                                    face: video.ownerFace,
+                                    sign: '',
+                                    sex: '',
+                                    level: 0,
+                                  ),
                                 ),
                               ),
                             );
