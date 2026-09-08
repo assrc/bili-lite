@@ -11,6 +11,7 @@ import 'comments_section.dart';
 import 'dash_manifest.dart';
 import 'danmaku_overlay.dart';
 import 'models.dart';
+import 'player_seek_gesture_layer.dart';
 import 'settings.dart';
 import 'playback_settings.dart';
 import 'sponsor_block.dart';
@@ -1600,12 +1601,28 @@ class _PlaybackControlsState extends State<_PlaybackControls> {
   Timer? _hideTimer;
   bool _dragging = false;
   double _dragValue = 0;
+  late bool _lastPlaying;
 
   @override
   void initState() {
     super.initState();
+    _lastPlaying = widget.player.value.isPlaying;
     widget.player.addListener(_onPlayerStateChange);
     _startHideTimer();
+  }
+
+  @override
+  void didUpdateWidget(covariant _PlaybackControls oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.player == widget.player) return;
+    oldWidget.player.removeListener(_onPlayerStateChange);
+    widget.player.addListener(_onPlayerStateChange);
+    _lastPlaying = widget.player.value.isPlaying;
+    if (_lastPlaying) {
+      _startHideTimer();
+    } else {
+      _hideTimer?.cancel();
+    }
   }
 
   @override
@@ -1616,7 +1633,10 @@ class _PlaybackControlsState extends State<_PlaybackControls> {
   }
 
   void _onPlayerStateChange() {
-    if (widget.player.value.isPlaying) {
+    final isPlaying = widget.player.value.isPlaying;
+    if (isPlaying == _lastPlaying) return;
+    _lastPlaying = isPlaying;
+    if (isPlaying) {
       _startHideTimer();
     } else {
       _hideTimer?.cancel();
@@ -1661,6 +1681,21 @@ class _PlaybackControlsState extends State<_PlaybackControls> {
     widget.player.seekTo(Duration(milliseconds: _dragValue.round()));
   }
 
+  void _showControlsForSurfaceDrag() {
+    _hideTimer?.cancel();
+    if (!_showControls) setState(() => _showControls = true);
+  }
+
+  void _updateSurfacePreview(Duration? position) {
+    if (!mounted) return;
+    setState(() {
+      _dragging = position != null;
+      if (position != null) {
+        _dragValue = position.inMilliseconds.toDouble();
+      }
+    });
+  }
+
   static String _formatTime(Duration duration) {
     final hours = duration.inHours;
     final minutes = duration.inMinutes.remainder(60);
@@ -1677,10 +1712,17 @@ class _PlaybackControlsState extends State<_PlaybackControls> {
       children: [
         // Full-area gesture detector
         Positioned.fill(
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
+          child: PlayerSeekGestureLayer(
+            currentPosition: () => widget.player.value.position,
+            videoDuration: () => widget.player.value.duration,
+            isPlaying: () => widget.player.value.isPlaying,
+            onSeek: widget.player.seekTo,
+            onPreviewChanged: _updateSurfacePreview,
+            onPause: widget.player.pause,
+            onPlay: widget.player.play,
             onTap: _toggleControls,
-            onDoubleTap: _togglePlayPause,
+            onTogglePlayPause: _togglePlayPause,
+            onDragStart: _showControlsForSurfaceDrag,
             child: AnimatedOpacity(
               opacity: _showControls ? 0 : 1,
               duration: const Duration(milliseconds: 200),
@@ -1733,13 +1775,16 @@ class _PlaybackControlsState extends State<_PlaybackControls> {
                       : playerValue.position.inMilliseconds
                             .clamp(0, durationMs > 0 ? durationMs : 1)
                             .toDouble();
+                  final displayedPosition = _dragging
+                      ? Duration(milliseconds: _dragValue.round())
+                      : playerValue.position;
                   return Row(
                     children: [
                       // Current time
                       SizedBox(
                         width: 42,
                         child: Text(
-                          _formatTime(playerValue.position),
+                          _formatTime(displayedPosition),
                           style: const TextStyle(
                             fontSize: 11,
                             fontWeight: FontWeight.w600,
