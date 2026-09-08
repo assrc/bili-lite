@@ -795,10 +795,7 @@ class _FeedPageState extends State<_FeedPage>
             ),
           ),
           if (_loading && _videos.isEmpty)
-            const SliverFillRemaining(
-              hasScrollBody: false,
-              child: Center(child: CircularProgressIndicator()),
-            )
+            const _FeedLoadingSkeleton()
           else if (_error != null && _videos.isEmpty)
             SliverFillRemaining(
               hasScrollBody: false,
@@ -870,6 +867,65 @@ class _FeedPageState extends State<_FeedPage>
 // ---------------------------------------------------------------------------
 // Shared widgets
 // ---------------------------------------------------------------------------
+
+class _FeedLoadingSkeleton extends StatelessWidget {
+  const _FeedLoadingSkeleton();
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final strong = dark ? const Color(0xFF1A1F29) : const Color(0xFFE2E4E9);
+    final soft = dark ? const Color(0xFF141821) : const Color(0xFFEEEFF2);
+    return SliverPadding(
+      key: const Key('feed-loading-skeleton'),
+      padding: const EdgeInsets.fromLTRB(18, 0, 18, 10),
+      sliver: SliverGrid(
+        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: 2,
+          mainAxisSpacing: 16,
+          crossAxisSpacing: 14,
+          childAspectRatio: 0.95,
+        ),
+        delegate: SliverChildBuilderDelegate(
+          (_, _) => Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: strong,
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: const SizedBox.expand(),
+                ),
+              ),
+              const SizedBox(height: 10),
+              Container(
+                height: 12,
+                decoration: BoxDecoration(
+                  color: strong,
+                  borderRadius: BorderRadius.circular(6),
+                ),
+              ),
+              const SizedBox(height: 8),
+              FractionallySizedBox(
+                widthFactor: 0.62,
+                child: Container(
+                  height: 9,
+                  decoration: BoxDecoration(
+                    color: soft,
+                    borderRadius: BorderRadius.circular(5),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          childCount: 6,
+        ),
+      ),
+    );
+  }
+}
 
 class _Header extends StatelessWidget {
   const _Header({

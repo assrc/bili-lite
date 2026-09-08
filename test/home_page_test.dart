@@ -124,7 +124,26 @@ class _RaceSearchService extends _FakeService {
   }
 }
 
+class _SlowHomeService extends _FakeService {
+  final popularResult = Completer<List<VideoSummary>>();
+
+  @override
+  Future<List<VideoSummary>> popular({int page = 1}) => popularResult.future;
+}
+
 void main() {
+  testWidgets('shows feed structure immediately while the first page loads', (
+    tester,
+  ) async {
+    final service = _SlowHomeService();
+    await tester.pumpWidget(
+      SettingsProvider(child: BiliLiteApp(service: service)),
+    );
+    await tester.pump();
+
+    expect(find.byKey(const Key('feed-loading-skeleton')), findsOneWidget);
+  });
+
   testWidgets('loads popular videos and supports search', (tester) async {
     final service = _FakeService();
     await tester.pumpWidget(

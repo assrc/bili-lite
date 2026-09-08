@@ -1,4 +1,5 @@
 import 'package:bili_lite/src/comments_section.dart';
+import 'package:bili_lite/src/comments_page.dart';
 import 'package:bili_lite/src/models.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -18,7 +19,7 @@ const _comment = VideoComment(
 );
 
 void main() {
-  testWidgets('reply preview opens the dedicated reply flow', (tester) async {
+  testWidgets('reply preview invokes the inline reply flow', (tester) async {
     var openCount = 0;
     await tester.pumpWidget(
       MaterialApp(
@@ -51,5 +52,40 @@ void main() {
 
     expect(find.text('回复用户'), findsNothing);
     expect(find.byKey(const Key('open-replies-10')), findsNothing);
+  });
+
+  testWidgets('reply details stay inside the comment panel', (tester) async {
+    var closed = false;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Column(
+            children: [
+              const SizedBox(key: Key('video-stays-visible'), height: 180),
+              Expanded(
+                child: CommentRepliesPanel(
+                  root: _comment,
+                  loadPage: (_) async => const CommentReplyPage(
+                    replies: [],
+                    page: 1,
+                    total: 0,
+                    hasMore: false,
+                  ),
+                  onBack: () => closed = true,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('video-stays-visible')), findsOneWidget);
+    expect(find.byKey(const Key('comment-replies-panel')), findsOneWidget);
+    expect(find.byType(Scaffold), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('close-inline-replies')));
+    expect(closed, isTrue);
   });
 }

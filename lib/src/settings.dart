@@ -128,6 +128,23 @@ class AppSettings extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Replaces all in-memory values after the persisted settings finish
+  /// loading. This emits a single rebuild instead of one per setting.
+  void replaceWith(AppSettings other) {
+    _themeMode = other._themeMode;
+    _minCommentLevel = other._minCommentLevel;
+    _autoSkipSponsors = other._autoSkipSponsors;
+    _hideAds = other._hideAds;
+    _categoryBehaviors
+      ..clear()
+      ..addAll(other._categoryBehaviors);
+    _titleFilterEnabled = other._titleFilterEnabled;
+    _minFollowerCount = other._minFollowerCount;
+    _minViewCount = other._minViewCount;
+    _maxVideoAgeDays = other._maxVideoAgeDays;
+    notifyListeners();
+  }
+
   Map<String, dynamic> toJson() => {
     'themeMode': _themeMode.name,
     'minCommentLevel': _minCommentLevel,

@@ -118,7 +118,11 @@ class _WebLoginScreenState extends State<WebLoginScreen> {
 
   void _startCookieChecks() {
     _cookieCheckTimer ??= Timer.periodic(
-      const Duration(seconds: 1),
+      // Native CookieManager reads run through Android's platform thread.
+      // A four-second fallback is enough because successful redirects also
+      // trigger an immediate check, and it avoids fighting the keyboard while
+      // the user types credentials or solves a captcha.
+      const Duration(seconds: 4),
       (_) => unawaited(_checkLoginStatus()),
     );
   }
@@ -206,8 +210,7 @@ class _WebLoginScreenState extends State<WebLoginScreen> {
 
   Future<bool> _passwordFormIsVisible() async {
     try {
-      final result = await _controller.runJavaScriptReturningResult(
-        r'''
+      final result = await _controller.runJavaScriptReturningResult(r'''
           Array.from(document.querySelectorAll('input[type="password"]'))
             .some(function(input) {
               var rect = input.getBoundingClientRect();
@@ -217,8 +220,7 @@ class _WebLoginScreenState extends State<WebLoginScreen> {
                 style.visibility !== 'hidden' &&
                 style.opacity !== '0';
             })
-        ''',
-      );
+        ''');
       return result == true || result.toString() == 'true';
     } catch (_) {
       return false;
@@ -236,7 +238,7 @@ class _WebLoginScreenState extends State<WebLoginScreen> {
             clearInterval(window.__loginCheckInterval);
             LoginBridge.postMessage('LOGGED_IN:' + cookies);
           }
-        }, 1000);
+        }, 2000);
       })();
     ''');
   }
@@ -340,11 +342,14 @@ class _WebLoginScreenState extends State<WebLoginScreen> {
                 ),
                 child: Row(
                   children: [
-                    const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    ),
+                    if (_status!.startsWith('登录成功'))
+                      const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    else
+                      const Icon(Icons.info_outline_rounded, size: 18),
                     const SizedBox(width: 12),
                     Expanded(child: Text(_status!)),
                   ],

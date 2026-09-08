@@ -6,11 +6,30 @@ import 'src/bili_api.dart';
 import 'src/home_page.dart';
 import 'src/settings.dart';
 
-void main() async {
+void main() {
   WidgetsFlutterBinding.ensureInitialized();
 
   final store = AppSettingsStore();
-  final settings = await store.load();
+  final settings = AppSettings();
+
+  // Paint the app immediately. Secure storage can take several seconds to
+  // warm up on some Android devices and must not hold the first frame hostage.
+  runApp(
+    SettingsProvider(
+      settings: settings,
+      child: BiliLiteApp(service: BiliApi()),
+    ),
+  );
+
+  unawaited(_hydrateAndPersistSettings(store, settings));
+}
+
+Future<void> _hydrateAndPersistSettings(
+  AppSettingsStore store,
+  AppSettings settings,
+) async {
+  final loaded = await store.load();
+  settings.replaceWith(loaded);
 
   // Coalesce rapid slider changes and handle storage failures without taking
   // down the application through an unhandled asynchronous error.
@@ -25,13 +44,6 @@ void main() async {
       }
     });
   });
-
-  runApp(
-    SettingsProvider(
-      settings: settings,
-      child: BiliLiteApp(service: BiliApi()),
-    ),
-  );
 }
 
 class BiliLiteApp extends StatelessWidget {

@@ -7,6 +7,11 @@
         android:allowBackup="false"
         android:enableOnBackInvokedCallback="true"
         android:usesCleartextTraffic="false">
+        <!-- Skia is currently more reliable for Media3 video textures across
+             the older and vendor-modified Android devices this app targets. -->
+        <meta-data
+            android:name="io.flutter.embedding.android.EnableImpeller"
+            android:value="false" />
         <activity
             android:name=".MainActivity"
             android:exported="true"

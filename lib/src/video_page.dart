@@ -14,6 +14,7 @@ import 'models.dart';
 import 'settings.dart';
 import 'playback_settings.dart';
 import 'sponsor_block.dart';
+import 'tab_swipe_physics.dart';
 import 'video_card.dart';
 
 typedef _PreparedPlayback = ({PlaySource source, VideoPlayerController player});
@@ -30,6 +31,8 @@ class VideoPage extends StatefulWidget {
 
 class _VideoPageState extends State<VideoPage> with TickerProviderStateMixin {
   late final TabController _tabController;
+  late final PageController _tabPageController;
+  int _tabPageIndex = 0;
   VideoDetail? _detail;
   List<VideoSummary> _related = const [];
   VideoPlayerController? _player;
@@ -76,6 +79,7 @@ class _VideoPageState extends State<VideoPage> with TickerProviderStateMixin {
   void initState() {
     super.initState();
     _tabController = TabController(length: 2, vsync: this);
+    _tabPageController = PageController();
     _loadDanmakuSettings();
     _initializePlayback();
   }
@@ -124,6 +128,7 @@ class _VideoPageState extends State<VideoPage> with TickerProviderStateMixin {
     _danmakuSaveTimer?.cancel();
     _sponsorBlock.close();
     _tabController.dispose();
+    _tabPageController.dispose();
     final player = _player;
     if (player != null) player.dispose();
     unawaited(
@@ -174,6 +179,15 @@ class _VideoPageState extends State<VideoPage> with TickerProviderStateMixin {
         try {
           if (controller.value.position > Duration.zero ||
               controller.value.isCompleted) {
+            // Media3 can advance the playback clock slightly before Android's
+            // texture has presented its first frame. Keep the poster over that
+            // short gap so users never see a black flash.
+            await Future<void>.delayed(const Duration(milliseconds: 450));
+            if (!mounted || frameGeneration != _frameGeneration) return;
+            if (controller.value.position <= Duration.zero &&
+                !controller.value.isCompleted) {
+              continue;
+            }
             debugPrint(
               'Bili Lite first frame: ${stopwatch.elapsedMilliseconds} ms',
             );
@@ -286,6 +300,14 @@ class _VideoPageState extends State<VideoPage> with TickerProviderStateMixin {
   void _checkSponsorSegments() {
     final player = _player;
     if (player == null || !player.value.isInitialized) return;
+    if (player.value.hasError) {
+      if (_error == null && mounted) {
+        setState(
+          () => _error = '视频播放失败：${player.value.errorDescription ?? '设备解码器异常'}',
+        );
+      }
+      return;
+    }
     final settings = context.settings;
     final masterEnabled = settings.autoSkipSponsors;
     final position = player.value.position.inMilliseconds / 1000.0;
@@ -775,6 +797,11 @@ class _VideoPageState extends State<VideoPage> with TickerProviderStateMixin {
                     color: Theme.of(context).colorScheme.surface,
                     child: TabBar(
                       controller: _tabController,
+                      onTap: (index) => _tabPageController.animateToPage(
+                        index,
+                        duration: const Duration(milliseconds: 180),
+                        curve: Curves.easeOutCubic,
+                      ),
                       indicatorColor: const Color(0xFFFB7299),
                       indicatorSize: TabBarIndicatorSize.label,
                       labelColor: const Color(0xFFFB7299),
@@ -797,8 +824,18 @@ class _VideoPageState extends State<VideoPage> with TickerProviderStateMixin {
                     ),
                   ),
                   Expanded(
-                    child: TabBarView(
-                      controller: _tabController,
+                    child: PageView(
+                      controller: _tabPageController,
+                      pageSnapping: false,
+                      physics: ComfortableTabPagePhysics(
+                        currentPage: () => _tabPageIndex,
+                      ),
+                      onPageChanged: (index) {
+                        _tabPageIndex = index;
+                        if (_tabController.index != index) {
+                          _tabController.index = index;
+                        }
+                      },
                       children: [
                         _VideoInfoTab(
                           detail: detail,
@@ -1091,6 +1128,7 @@ class _CommentsTabState extends State<_CommentsTab> {
   final _scrollController = ScrollController();
   bool _showHidden = false;
   int _lastMinLevel = 0;
+  VideoComment? _openedReplies;
 
   @override
   void initState() {
@@ -1124,19 +1162,31 @@ class _CommentsTabState extends State<_CommentsTab> {
   }
 
   void _openReplies(VideoComment comment) {
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => CommentRepliesPage(
-          service: widget.service,
-          aid: widget.aid,
-          root: comment,
-        ),
-      ),
-    );
+    setState(() => _openedReplies = comment);
   }
 
   @override
   Widget build(BuildContext context) {
+    final openedReplies = _openedReplies;
+    if (openedReplies != null) {
+      return PopScope<void>(
+        canPop: false,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) setState(() => _openedReplies = null);
+        },
+        child: CommentRepliesPanel(
+          key: ValueKey('inline-replies-${openedReplies.id}'),
+          root: openedReplies,
+          loadPage: (page) => widget.service.commentReplies(
+            widget.aid,
+            openedReplies.id,
+            page: page,
+          ),
+          onBack: () => setState(() => _openedReplies = null),
+        ),
+      );
+    }
+
     final settings = context.settings;
     final minLevel = settings.minCommentLevel;
 
@@ -1313,14 +1363,21 @@ class _PlayerSurface extends StatelessWidget {
                   child: VideoPlayer(player!),
                 ),
               ),
-            if (showPoster && posterUrl.isNotEmpty)
-              CachedNetworkImage(
-                imageUrl: posterUrl,
-                fit: BoxFit.contain,
-                httpHeaders: const {'Referer': 'https://www.bilibili.com/'},
-                placeholder: (_, _) => const SizedBox.shrink(),
-                memCacheWidth: 720,
-              ),
+            if (showPoster)
+              posterUrl.isEmpty
+                  ? const _PlayerLoadingPlaceholder()
+                  : CachedNetworkImage(
+                      imageUrl: posterUrl,
+                      fit: BoxFit.contain,
+                      httpHeaders: const {
+                        'Referer': 'https://www.bilibili.com/',
+                      },
+                      placeholder: (_, _) => const _PlayerLoadingPlaceholder(),
+                      errorWidget: (_, _, _) =>
+                          const _PlayerLoadingPlaceholder(),
+                      fadeOutDuration: const Duration(milliseconds: 150),
+                      memCacheWidth: 720,
+                    ),
             if (player != null)
               DanmakuOverlay(
                 controller: player!,
@@ -1493,6 +1550,22 @@ class _PlayerSurface extends StatelessWidget {
       ),
     );
   }
+}
+
+class _PlayerLoadingPlaceholder extends StatelessWidget {
+  const _PlayerLoadingPlaceholder();
+
+  @override
+  Widget build(BuildContext context) => const ColoredBox(
+    color: Color(0xFF10131A),
+    child: Center(
+      child: SizedBox(
+        width: 24,
+        height: 24,
+        child: CircularProgressIndicator(strokeWidth: 2),
+      ),
+    ),
+  );
 }
 
 class _PlaybackControls extends StatefulWidget {
