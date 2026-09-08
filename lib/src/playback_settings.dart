@@ -18,23 +18,30 @@ class PlaybackSettings {
     this.codec = VideoCodecPreference.auto,
     this.decodeMode = VideoDecodeMode.auto,
     this.speed = 1,
+    this.powerSaving = true,
   });
 
   final int preferredQuality;
   final VideoCodecPreference codec;
   final VideoDecodeMode decodeMode;
   final double speed;
+  final bool powerSaving;
+
+  int get effectivePreferredQuality =>
+      powerSaving && preferredQuality > 64 ? 64 : preferredQuality;
 
   PlaybackSettings copyWith({
     int? preferredQuality,
     VideoCodecPreference? codec,
     VideoDecodeMode? decodeMode,
     double? speed,
+    bool? powerSaving,
   }) => PlaybackSettings(
     preferredQuality: preferredQuality ?? this.preferredQuality,
     codec: codec ?? this.codec,
     decodeMode: decodeMode ?? this.decodeMode,
     speed: speed ?? this.speed,
+    powerSaving: powerSaving ?? this.powerSaving,
   );
 
   Map<String, Object> toJson() => {
@@ -42,6 +49,7 @@ class PlaybackSettings {
     'codec': codec.name,
     'decodeMode': decodeMode.name,
     'speed': speed,
+    'powerSaving': powerSaving,
   };
 
   factory PlaybackSettings.fromJson(Map<String, dynamic> json) {
@@ -68,6 +76,10 @@ class PlaybackSettings {
       speed: const [0.5, 0.75, 1.0, 1.25, 1.5, 2.0].contains(speed)
           ? speed
           : 1.0,
+      // Settings saved by older versions are migrated to the cooler default.
+      powerSaving: json['powerSaving'] is bool
+          ? json['powerSaving'] as bool
+          : true,
     );
   }
 }

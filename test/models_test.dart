@@ -23,6 +23,41 @@ void main() {
     expect(formatDuration(video.duration), '2:05');
   });
 
+  test('parses useful video detail metadata and owner identity', () {
+    final detail = VideoDetail.fromJson({
+      'aid': 123,
+      'bvid': 'BV1e8Mk6wEWZ',
+      'title': '详情测试',
+      'pic': '//i0.hdslb.com/detail.jpg',
+      'pubdate': 1704067200,
+      'tname': '科技',
+      'owner': {
+        'mid': 42,
+        'name': '测试 UP',
+        'face': '//i0.hdslb.com/avatar.jpg',
+      },
+      'stat': {
+        'view': 100,
+        'danmaku': 20,
+        'favorite': 30,
+        'like': 40,
+        'coin': 50,
+        'share': 60,
+        'reply': 70,
+      },
+      'pages': const [],
+    });
+
+    expect(detail.ownerMid, 42);
+    expect(detail.ownerFace, 'https://i0.hdslb.com/avatar.jpg');
+    expect(detail.publishTime, 1704067200);
+    expect(detail.categoryName, '科技');
+    expect(detail.likeCount, 40);
+    expect(detail.coinCount, 50);
+    expect(detail.shareCount, 60);
+    expect(detail.replyCount, 70);
+  });
+
   test('parses search duration and strips title tags', () {
     final video = VideoSummary.fromJson({
       'bvid': 'BV1e8Mk6wEWZ',

@@ -228,10 +228,18 @@ class VideoDetail {
     required this.title,
     required this.coverUrl,
     required this.ownerName,
+    this.ownerMid = 0,
+    this.ownerFace = '',
+    this.publishTime = 0,
+    this.categoryName = '',
     required this.description,
     required this.viewCount,
     required this.danmakuCount,
     required this.favoriteCount,
+    this.likeCount = 0,
+    this.coinCount = 0,
+    this.shareCount = 0,
+    this.replyCount = 0,
     required this.parts,
   });
 
@@ -240,10 +248,18 @@ class VideoDetail {
   final String title;
   final String coverUrl;
   final String ownerName;
+  final int ownerMid;
+  final String ownerFace;
+  final int publishTime;
+  final String categoryName;
   final String description;
   final int viewCount;
   final int danmakuCount;
   final int favoriteCount;
+  final int likeCount;
+  final int coinCount;
+  final int shareCount;
+  final int replyCount;
   final List<VideoPart> parts;
 
   factory VideoDetail.fromJson(Map<String, dynamic> json) {
@@ -256,10 +272,18 @@ class VideoDetail {
       title: json['title']?.toString() ?? '',
       coverUrl: normalizeImageUrl(json['pic']?.toString() ?? ''),
       ownerName: owner['name']?.toString() ?? '',
+      ownerMid: _intValue(owner['mid']),
+      ownerFace: normalizeImageUrl(owner['face']?.toString() ?? ''),
+      publishTime: _intValue(json['pubdate']),
+      categoryName: json['tname']?.toString() ?? '',
       description: json['desc']?.toString() ?? '',
       viewCount: _intValue(stat['view']),
       danmakuCount: _intValue(stat['danmaku']),
       favoriteCount: _intValue(stat['favorite']),
+      likeCount: _intValue(stat['like']),
+      coinCount: _intValue(stat['coin']),
+      shareCount: _intValue(stat['share']),
+      replyCount: _intValue(stat['reply']),
       parts: rawParts
           .whereType<Map>()
           .map((part) => VideoPart.fromJson(Map<String, dynamic>.from(part)))

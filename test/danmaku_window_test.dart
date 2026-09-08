@@ -1,4 +1,5 @@
 import 'package:bili_lite/src/danmaku_window.dart';
+import 'package:bili_lite/src/danmaku_overlay.dart';
 import 'package:bili_lite/src/models.dart';
 import 'package:test/test.dart';
 
@@ -37,5 +38,17 @@ void main() {
 
     expect(window.start, 0);
     expect(window.end, 2);
+  });
+
+  test('limits danmaku painting to about 30 frames per second', () {
+    final limiter = DanmakuFrameLimiter();
+    var frames = 0;
+
+    for (var microseconds = 0; microseconds <= 1000000; microseconds += 8333) {
+      if (limiter.shouldPaint(Duration(microseconds: microseconds))) frames++;
+    }
+
+    expect(frames, lessThanOrEqualTo(32));
+    expect(frames, greaterThanOrEqualTo(29));
   });
 }

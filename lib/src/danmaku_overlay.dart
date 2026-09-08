@@ -120,23 +120,47 @@ class DanmakuOverlay extends StatefulWidget {
   State<DanmakuOverlay> createState() => _DanmakuOverlayState();
 }
 
+/// Caps animated danmaku painting at 30 fps. Text remains smooth at this rate,
+/// while avoiding 60/90/120 repaint requests per second on high-refresh phones.
+class DanmakuFrameLimiter {
+  // Slightly below 33.3 ms so a 60 Hz display paints every second vsync
+  // instead of occasionally waiting for a third one due to rounding.
+  static const _minimumInterval = Duration(milliseconds: 30);
+  Duration? _lastPaint;
+
+  bool shouldPaint(Duration elapsed) {
+    final lastPaint = _lastPaint;
+    if (lastPaint == null ||
+        elapsed < lastPaint ||
+        elapsed - lastPaint >= _minimumInterval) {
+      _lastPaint = elapsed;
+      return true;
+    }
+    return false;
+  }
+
+  void reset() => _lastPaint = null;
+}
+
 class _DanmakuOverlayState extends State<DanmakuOverlay>
     with SingleTickerProviderStateMixin {
   late final Ticker _ticker;
   late final _DanmakuPlaybackClock _clock;
   final ValueNotifier<int> _repaint = ValueNotifier<int>(0);
   final _DanmakuTextCache _textCache = _DanmakuTextCache();
+  final DanmakuFrameLimiter _frameLimiter = DanmakuFrameLimiter();
 
   @override
   void initState() {
     super.initState();
     _clock = _DanmakuPlaybackClock(widget.controller.value);
     widget.controller.addListener(_onControllerChanged);
-    _ticker = createTicker((_) {
+    _ticker = createTicker((elapsed) {
       if (mounted &&
           widget.settings.enabled &&
           widget.controller.value.isPlaying &&
-          !widget.controller.value.isBuffering) {
+          !widget.controller.value.isBuffering &&
+          _frameLimiter.shouldPaint(elapsed)) {
         _repaint.value++;
       }
     });
@@ -186,6 +210,7 @@ class _DanmakuOverlayState extends State<DanmakuOverlay>
     final shouldRun =
         widget.settings.enabled && value.isPlaying && !value.isBuffering;
     if (shouldRun && !_ticker.isActive) {
+      _frameLimiter.reset();
       _ticker.start();
     } else if (!shouldRun && _ticker.isActive) {
       _ticker.stop();

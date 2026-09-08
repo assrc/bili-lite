@@ -12,8 +12,9 @@ import 'dash_manifest.dart';
 import 'danmaku_overlay.dart';
 import 'models.dart';
 import 'player_seek_gesture_layer.dart';
-import 'settings.dart';
 import 'playback_settings.dart';
+import 'settings.dart';
+import 'space_page.dart';
 import 'sponsor_block.dart';
 import 'tab_swipe_physics.dart';
 import 'video_card.dart';
@@ -30,7 +31,8 @@ class VideoPage extends StatefulWidget {
   State<VideoPage> createState() => _VideoPageState();
 }
 
-class _VideoPageState extends State<VideoPage> with TickerProviderStateMixin {
+class _VideoPageState extends State<VideoPage>
+    with TickerProviderStateMixin, WidgetsBindingObserver {
   late final TabController _tabController;
   late final PageController _tabPageController;
   int _tabPageIndex = 0;
@@ -75,10 +77,12 @@ class _VideoPageState extends State<VideoPage> with TickerProviderStateMixin {
   String _skipNoticeAction = '';
   double _skipNoticeSegmentStart = 0;
   Timer? _skipNoticeTimer;
+  bool _resumeAfterLifecyclePause = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _tabController = TabController(length: 2, vsync: this);
     _tabPageController = PageController();
     _loadDanmakuSettings();
@@ -124,6 +128,7 @@ class _VideoPageState extends State<VideoPage> with TickerProviderStateMixin {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _player?.removeListener(_checkSponsorSegments);
     _skipNoticeTimer?.cancel();
     _danmakuSaveTimer?.cancel();
@@ -139,6 +144,59 @@ class _VideoPageState extends State<VideoPage> with TickerProviderStateMixin {
     );
     unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final player = _player;
+    if (player == null || !player.value.isInitialized) return;
+    if (state == AppLifecycleState.resumed) {
+      if (_resumeAfterLifecyclePause) {
+        _resumeAfterLifecyclePause = false;
+        unawaited(player.play());
+      }
+      return;
+    }
+    if (player.value.isPlaying) {
+      _resumeAfterLifecyclePause = true;
+      unawaited(player.pause());
+    }
+  }
+
+  Future<void> _openOwnerSpace({
+    required int mid,
+    required String name,
+    required String face,
+  }) async {
+    final player = _player;
+    final wasPlaying = player?.value.isPlaying ?? false;
+    if (wasPlaying) await player?.pause();
+    if (!mounted) return;
+    try {
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => SpacePage(
+            service: widget.service,
+            mid: mid,
+            initialUser: SpaceUser(
+              mid: mid,
+              name: name,
+              face: face,
+              sign: '',
+              sex: '',
+              level: 0,
+            ),
+          ),
+        ),
+      );
+    } finally {
+      if (mounted &&
+          wasPlaying &&
+          identical(player, _player) &&
+          WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+        await player?.play();
+      }
+    }
   }
 
   static const _playbackHeaders = <String, String>{
@@ -269,7 +327,7 @@ class _VideoPageState extends State<VideoPage> with TickerProviderStateMixin {
     final source = await widget.service.play(
       widget.summary.bvid,
       cid,
-      quality: _playbackSettings.preferredQuality,
+      quality: _playbackSettings.effectivePreferredQuality,
       codec: _playbackSettings.codec,
     );
     final player = await _preparePlayer(source);
@@ -450,7 +508,7 @@ class _VideoPageState extends State<VideoPage> with TickerProviderStateMixin {
         final source = await widget.service.play(
           detail.bvid,
           detail.parts[index].cid,
-          quality: _playbackSettings.preferredQuality,
+          quality: _playbackSettings.effectivePreferredQuality,
           codec: _playbackSettings.codec,
         );
         final player = await _preparePlayer(source);
@@ -538,6 +596,7 @@ class _VideoPageState extends State<VideoPage> with TickerProviderStateMixin {
     if (selected != null && selected.code != _quality) {
       _playbackSettings = _playbackSettings.copyWith(
         preferredQuality: selected.code,
+        powerSaving: selected.code > 64 ? false : _playbackSettings.powerSaving,
       );
       unawaited(_playbackSettingsStore.save(_playbackSettings));
       await _changeQuality(selected.code);
@@ -619,6 +678,17 @@ class _VideoPageState extends State<VideoPage> with TickerProviderStateMixin {
     unawaited(_playbackSettingsStore.save(_playbackSettings));
     await _player?.setPlaybackSpeed(speed);
     if (mounted) setState(() {});
+  }
+
+  Future<void> _changePowerSaving(bool enabled) async {
+    if (enabled == _playbackSettings.powerSaving || _switchingPlayback) return;
+    _playbackSettings = _playbackSettings.copyWith(powerSaving: enabled);
+    unawaited(_playbackSettingsStore.save(_playbackSettings));
+    if (mounted) setState(() {});
+    final requestedQuality = _playbackSettings.effectivePreferredQuality;
+    if (_player != null && requestedQuality != _quality) {
+      await _changeQuality(requestedQuality);
+    }
   }
 
   Future<void> _replacePlayback(PlaySource source) async {
@@ -727,6 +797,10 @@ class _VideoPageState extends State<VideoPage> with TickerProviderStateMixin {
           Navigator.pop(sheetContext);
           unawaited(_changeSpeed(value));
         },
+        onPowerSavingChanged: (value) {
+          Navigator.pop(sheetContext);
+          unawaited(_changePowerSaving(value));
+        },
       ),
     );
   }
@@ -734,6 +808,9 @@ class _VideoPageState extends State<VideoPage> with TickerProviderStateMixin {
   @override
   Widget build(BuildContext context) {
     final detail = _detail;
+    final ownerMid = detail?.ownerMid ?? widget.summary.ownerMid;
+    final ownerName = detail?.ownerName ?? widget.summary.ownerName;
+    final ownerFace = detail?.ownerFace ?? widget.summary.ownerFace;
     final player = _PlayerSurface(
       player: _player,
       error: _error,
@@ -838,7 +915,7 @@ class _VideoPageState extends State<VideoPage> with TickerProviderStateMixin {
                         }
                       },
                       children: [
-                        _VideoInfoTab(
+                        VideoInfoTab(
                           detail: detail,
                           summary: widget.summary,
                           qualityLabel: _qualityLabel(),
@@ -855,6 +932,15 @@ class _VideoPageState extends State<VideoPage> with TickerProviderStateMixin {
                                   ),
                                 ),
                               ),
+                          onOwnerTap: ownerMid > 0
+                              ? () => unawaited(
+                                  _openOwnerSpace(
+                                    mid: ownerMid,
+                                    name: ownerName,
+                                    face: ownerFace,
+                                  ),
+                                )
+                              : null,
                         ),
                         _CommentsTab(
                           comments: _comments,
@@ -922,8 +1008,18 @@ class _SegmentMarkerPainter extends CustomPainter {
   }
 }
 
-class _VideoInfoTab extends StatelessWidget {
-  const _VideoInfoTab({
+String formatVideoPublishDate(int unixSeconds) {
+  if (unixSeconds <= 0) return '';
+  final date = DateTime.fromMillisecondsSinceEpoch(
+    unixSeconds * 1000,
+  ).toLocal();
+  String twoDigits(int value) => value.toString().padLeft(2, '0');
+  return '${date.year}-${twoDigits(date.month)}-${twoDigits(date.day)}';
+}
+
+class VideoInfoTab extends StatelessWidget {
+  const VideoInfoTab({
+    super.key,
     required this.detail,
     required this.summary,
     required this.qualityLabel,
@@ -932,6 +1028,7 @@ class _VideoInfoTab extends StatelessWidget {
     required this.selectedPart,
     required this.onPartSelected,
     required this.onRelatedTap,
+    required this.onOwnerTap,
   });
 
   final VideoDetail? detail;
@@ -942,6 +1039,7 @@ class _VideoInfoTab extends StatelessWidget {
   final int selectedPart;
   final ValueChanged<int> onPartSelected;
   final ValueChanged<VideoSummary> onRelatedTap;
+  final VoidCallback? onOwnerTap;
 
   @override
   Widget build(BuildContext context) {
@@ -1003,15 +1101,17 @@ class _VideoInfoTab extends StatelessWidget {
                   ),
                 ],
               ),
+              const SizedBox(height: 14),
+              _VideoOwnerLink(
+                name: detail?.ownerName ?? summary.ownerName,
+                face: detail?.ownerFace ?? summary.ownerFace,
+                onTap: onOwnerTap,
+              ),
               const SizedBox(height: 12),
               Wrap(
                 spacing: 16,
                 runSpacing: 8,
                 children: [
-                  _Meta(
-                    icon: Icons.person_outline_rounded,
-                    text: detail?.ownerName ?? summary.ownerName,
-                  ),
                   _Meta(
                     icon: Icons.play_arrow_rounded,
                     text: formatCount(detail?.viewCount ?? summary.viewCount),
@@ -1025,9 +1125,46 @@ class _VideoInfoTab extends StatelessWidget {
                       icon: Icons.star_border_rounded,
                       text: formatCount(detail!.favoriteCount),
                     ),
+                    _Meta(
+                      icon: Icons.thumb_up_alt_outlined,
+                      text: formatCount(detail!.likeCount),
+                    ),
+                    _Meta(
+                      icon: Icons.monetization_on_outlined,
+                      text: formatCount(detail!.coinCount),
+                    ),
+                    _Meta(
+                      icon: Icons.share_outlined,
+                      text: formatCount(detail!.shareCount),
+                    ),
+                    _Meta(
+                      icon: Icons.mode_comment_outlined,
+                      text: formatCount(detail!.replyCount),
+                    ),
                   ],
                 ],
               ),
+              if (detail != null) ...[
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 16,
+                  runSpacing: 8,
+                  children: [
+                    if (detail!.publishTime > 0)
+                      _Meta(
+                        icon: Icons.calendar_today_outlined,
+                        text: formatVideoPublishDate(detail!.publishTime),
+                      ),
+                    if (detail!.categoryName.isNotEmpty)
+                      _Meta(
+                        icon: Icons.category_outlined,
+                        text: detail!.categoryName,
+                      ),
+                    if (detail!.bvid.isNotEmpty)
+                      _Meta(icon: Icons.tag_rounded, text: detail!.bvid),
+                  ],
+                ),
+              ],
               if (detail != null && detail!.parts.length > 1) ...[
                 const SizedBox(height: 24),
                 const Text(
@@ -1727,23 +1864,20 @@ class _PlaybackControlsState extends State<_PlaybackControls> {
               opacity: _showControls ? 0 : 1,
               duration: const Duration(milliseconds: 200),
               child: Center(
-                child: ValueListenableBuilder<VideoPlayerValue>(
-                  valueListenable: widget.player,
-                  builder: (context, value, _) {
-                    final hideButton = value.isPlaying || value.isBuffering;
-                    if (hideButton) return const SizedBox.shrink();
-                    return DecoratedBox(
-                      decoration: const BoxDecoration(
-                        color: Color(0x99000000),
-                        shape: BoxShape.circle,
+                child:
+                    widget.player.value.isPlaying ||
+                        widget.player.value.isBuffering
+                    ? const SizedBox.shrink()
+                    : const DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: Color(0x99000000),
+                          shape: BoxShape.circle,
+                        ),
+                        child: Padding(
+                          padding: EdgeInsets.all(14),
+                          child: Icon(Icons.play_arrow_rounded, size: 34),
+                        ),
                       ),
-                      child: const Padding(
-                        padding: EdgeInsets.all(14),
-                        child: Icon(Icons.play_arrow_rounded, size: 34),
-                      ),
-                    );
-                  },
-                ),
               ),
             ),
           ),
@@ -1753,135 +1887,148 @@ class _PlaybackControlsState extends State<_PlaybackControls> {
           left: 0,
           right: 0,
           bottom: 0,
-          child: AnimatedOpacity(
-            opacity: _showControls ? 1 : 0,
-            duration: const Duration(milliseconds: 200),
-            child: Container(
-              decoration: const BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.bottomCenter,
-                  end: Alignment.topCenter,
-                  colors: [Color(0x99000000), Colors.transparent],
-                ),
-              ),
-              padding: const EdgeInsets.fromLTRB(8, 24, 8, 6),
-              child: ValueListenableBuilder<VideoPlayerValue>(
-                valueListenable: widget.player,
-                builder: (context, playerValue, _) {
-                  final durationMs = playerValue.duration.inMilliseconds;
-                  final max = durationMs > 0 ? durationMs.toDouble() : 1.0;
-                  final sliderValue = _dragging
-                      ? _dragValue
-                      : playerValue.position.inMilliseconds
-                            .clamp(0, durationMs > 0 ? durationMs : 1)
-                            .toDouble();
-                  final displayedPosition = _dragging
-                      ? Duration(milliseconds: _dragValue.round())
-                      : playerValue.position;
-                  return Row(
-                    children: [
-                      // Current time
-                      SizedBox(
-                        width: 42,
-                        child: Text(
-                          _formatTime(displayedPosition),
-                          style: const TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w600,
-                            fontFeatures: [FontFeature.tabularFigures()],
-                          ),
+          child: IgnorePointer(
+            ignoring: !_showControls,
+            child: AnimatedOpacity(
+              opacity: _showControls ? 1 : 0,
+              duration: const Duration(milliseconds: 200),
+              child: !_showControls
+                  ? const SizedBox.shrink()
+                  : Container(
+                      decoration: const BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.bottomCenter,
+                          end: Alignment.topCenter,
+                          colors: [Color(0x99000000), Colors.transparent],
                         ),
                       ),
-                      // Slider
-                      Expanded(
-                        child: Stack(
-                          alignment: Alignment.center,
-                          children: [
-                            Positioned.fill(
-                              child: CustomPaint(
-                                painter: _SegmentMarkerPainter(
-                                  segments: widget.sponsorSegments,
-                                  behaviors: widget.categoryBehaviors,
-                                  durationMs: durationMs,
-                                  trackHeight: 3,
+                      padding: const EdgeInsets.fromLTRB(8, 24, 8, 6),
+                      child: ValueListenableBuilder<VideoPlayerValue>(
+                        valueListenable: widget.player,
+                        builder: (context, playerValue, _) {
+                          final durationMs =
+                              playerValue.duration.inMilliseconds;
+                          final max = durationMs > 0
+                              ? durationMs.toDouble()
+                              : 1.0;
+                          final sliderValue = _dragging
+                              ? _dragValue
+                              : playerValue.position.inMilliseconds
+                                    .clamp(0, durationMs > 0 ? durationMs : 1)
+                                    .toDouble();
+                          final displayedPosition = _dragging
+                              ? Duration(milliseconds: _dragValue.round())
+                              : playerValue.position;
+                          return Row(
+                            children: [
+                              // Current time
+                              SizedBox(
+                                width: 42,
+                                child: Text(
+                                  _formatTime(displayedPosition),
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                    fontFeatures: [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
                                 ),
                               ),
-                            ),
-                            SliderTheme(
-                              data: SliderTheme.of(context).copyWith(
-                                trackHeight: 3,
-                                thumbShape: const RoundSliderThumbShape(
-                                  enabledThumbRadius: 6,
-                                ),
-                                overlayShape: const RoundSliderOverlayShape(
-                                  overlayRadius: 14,
+                              // Slider
+                              Expanded(
+                                child: Stack(
+                                  alignment: Alignment.center,
+                                  children: [
+                                    Positioned.fill(
+                                      child: CustomPaint(
+                                        painter: _SegmentMarkerPainter(
+                                          segments: widget.sponsorSegments,
+                                          behaviors: widget.categoryBehaviors,
+                                          durationMs: durationMs,
+                                          trackHeight: 3,
+                                        ),
+                                      ),
+                                    ),
+                                    SliderTheme(
+                                      data: SliderTheme.of(context).copyWith(
+                                        trackHeight: 3,
+                                        thumbShape: const RoundSliderThumbShape(
+                                          enabledThumbRadius: 6,
+                                        ),
+                                        overlayShape:
+                                            const RoundSliderOverlayShape(
+                                              overlayRadius: 14,
+                                            ),
+                                      ),
+                                      child: Slider(
+                                        value: sliderValue,
+                                        max: max,
+                                        activeColor: const Color(0xFFFB7299),
+                                        inactiveColor: const Color(0x55FFFFFF),
+                                        onChangeStart: (_) => _startDrag(),
+                                        onChanged: (next) {
+                                          _dragValue = next;
+                                          setState(() {});
+                                        },
+                                        onChangeEnd: (_) => _endDrag(),
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ),
-                              child: Slider(
-                                value: sliderValue,
-                                max: max,
-                                activeColor: const Color(0xFFFB7299),
-                                inactiveColor: const Color(0x55FFFFFF),
-                                onChangeStart: (_) => _startDrag(),
-                                onChanged: (next) {
-                                  _dragValue = next;
-                                  setState(() {});
-                                },
-                                onChangeEnd: (_) => _endDrag(),
+                              // Total time
+                              SizedBox(
+                                width: 42,
+                                child: Text(
+                                  _formatTime(playerValue.duration),
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                    fontFeatures: [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                ),
                               ),
-                            ),
-                          ],
-                        ),
+                              const SizedBox(width: 2),
+                              // Danmaku
+                              _CompactButton(
+                                onTap: widget.onToggleDanmaku,
+                                child: Text(
+                                  '弹',
+                                  style: TextStyle(
+                                    color: widget.danmakuSettings.enabled
+                                        ? const Color(0xFFFB7299)
+                                        : Colors.white70,
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ),
+                              _CompactButton(
+                                onTap: widget.onOpenPlaybackSettings,
+                                child: const Icon(
+                                  Icons.settings_rounded,
+                                  color: Colors.white70,
+                                  size: 16,
+                                ),
+                              ),
+                              _CompactButton(
+                                onTap: widget.onToggleFullscreen,
+                                child: Icon(
+                                  widget.isFullscreen
+                                      ? Icons.fullscreen_exit_rounded
+                                      : Icons.fullscreen_rounded,
+                                  color: Colors.white70,
+                                  size: 18,
+                                ),
+                              ),
+                            ],
+                          );
+                        },
                       ),
-                      // Total time
-                      SizedBox(
-                        width: 42,
-                        child: Text(
-                          _formatTime(playerValue.duration),
-                          style: const TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w600,
-                            fontFeatures: [FontFeature.tabularFigures()],
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 2),
-                      // Danmaku
-                      _CompactButton(
-                        onTap: widget.onToggleDanmaku,
-                        child: Text(
-                          '弹',
-                          style: TextStyle(
-                            color: widget.danmakuSettings.enabled
-                                ? const Color(0xFFFB7299)
-                                : Colors.white70,
-                            fontSize: 13,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                      ),
-                      _CompactButton(
-                        onTap: widget.onOpenPlaybackSettings,
-                        child: const Icon(
-                          Icons.settings_rounded,
-                          color: Colors.white70,
-                          size: 16,
-                        ),
-                      ),
-                      _CompactButton(
-                        onTap: widget.onToggleFullscreen,
-                        child: Icon(
-                          widget.isFullscreen
-                              ? Icons.fullscreen_exit_rounded
-                              : Icons.fullscreen_rounded,
-                          color: Colors.white70,
-                          size: 18,
-                        ),
-                      ),
-                    ],
-                  );
-                },
-              ),
+                    ),
             ),
           ),
         ),
@@ -1922,6 +2069,7 @@ class PlaybackSettingsSheet extends StatelessWidget {
     required this.onCodecChanged,
     required this.onDecodeModeChanged,
     required this.onSpeedChanged,
+    required this.onPowerSavingChanged,
   });
 
   final PlaybackSettings settings;
@@ -1934,6 +2082,7 @@ class PlaybackSettingsSheet extends StatelessWidget {
   final ValueChanged<VideoCodecPreference> onCodecChanged;
   final ValueChanged<VideoDecodeMode> onDecodeModeChanged;
   final ValueChanged<double> onSpeedChanged;
+  final ValueChanged<bool> onPowerSavingChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -1972,6 +2121,16 @@ class PlaybackSettingsSheet extends StatelessWidget {
               ].join(' · '),
               style: TextStyle(color: mutedColor),
             ),
+            SwitchListTile(
+              key: const Key('power-saving-playback'),
+              contentPadding: EdgeInsets.zero,
+              secondary: const Icon(Icons.battery_saver_rounded),
+              title: const Text('省电播放'),
+              subtitle: const Text('限制到 720P，并优先使用兼容性更好的 H.264'),
+              value: settings.powerSaving,
+              onChanged: onPowerSavingChanged,
+            ),
+            const Divider(),
             const SizedBox(height: 14),
             ListTile(
               key: const Key('playback-quality-row'),
@@ -2085,6 +2244,95 @@ class _PlaybackChoiceSection<T> extends StatelessWidget {
           ],
         ),
       ],
+    );
+  }
+}
+
+class _VideoOwnerLink extends StatelessWidget {
+  const _VideoOwnerLink({
+    required this.name,
+    required this.face,
+    required this.onTap,
+  });
+
+  final String name;
+  final String face;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return Material(
+      color: isDark ? const Color(0xFF151923) : const Color(0xFFF2F2F7),
+      borderRadius: BorderRadius.circular(12),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        key: const Key('video-owner-link'),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+          child: Row(
+            children: [
+              ClipOval(
+                child: SizedBox(
+                  width: 36,
+                  height: 36,
+                  child: face.isEmpty
+                      ? const ColoredBox(
+                          color: Color(0xFF242A36),
+                          child: Icon(
+                            Icons.person_rounded,
+                            color: Color(0xFF929CAC),
+                            size: 22,
+                          ),
+                        )
+                      : CachedNetworkImage(
+                          imageUrl: face,
+                          fit: BoxFit.cover,
+                          memCacheWidth: 120,
+                          placeholder: (_, _) =>
+                              const ColoredBox(color: Color(0xFF242A36)),
+                          errorWidget: (_, _, _) => const ColoredBox(
+                            color: Color(0xFF242A36),
+                            child: Icon(Icons.person_rounded),
+                          ),
+                        ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      name.isEmpty ? '未知 UP 主' : name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      onTap == null ? '暂无空间信息' : '查看 UP 主空间',
+                      style: const TextStyle(
+                        color: Color(0xFF818B9C),
+                        fontSize: 11,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (onTap != null)
+                const Icon(
+                  Icons.chevron_right_rounded,
+                  color: Color(0xFF818B9C),
+                ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
